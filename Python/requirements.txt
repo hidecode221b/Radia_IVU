@@ -1,0 +1,9 @@
+# radia-id-template: Python packages (Radia itself: pip install radia, or a compiled Radia module on PYTHONPATH / RADIA_PATH)
+numpy
+scipy>=1.9
+matplotlib
+# optional
+mpi4py      # parallel runs with mpiexec (needs an MPI library)
+pyvista     # geometry export and 3D field snapshots
+psutil      # environment report
+# cupy      # GPU field maps (--field-backend cuda)
