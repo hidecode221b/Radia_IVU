@@ -38,7 +38,7 @@ The codes come from the specification work for the in-vacuum devices of SPS-II, 
 
 Python 3.8 or later with NumPy, SciPy and Matplotlib (`pip install -r requirements.txt`).
 
-- **Radia.** Use `pip install radia`, or build Radia from source and put the compiled module on `PYTHONPATH`. The field codes also look in the folder named by the environment variable `RADIA_PATH` and in the current folder.
+- **Radia.** Use a compiled Radia build ([build procedure](https://github.com/hidecode221b/Radia/blob/master/Rebuilding_Radia_with_MPI.md)) on PYTHONPATH; the pip package (pip install radia) is not suited to in-vacuum undulator fields. The field codes also look in the folder named by the environment variable `RADIA_PATH` and in the current folder.
 - **MPI (optional).** An MPI library (MS-MPI, Open MPI or MPICH) and `mpi4py` are needed to run several gaps in parallel with `mpiexec`. Without them, every code runs serially with `python`.
 - **Optional packages.** pyvista (geometry export), cupy (GPU field maps), psutil (environment report), SciPy 1.9 or later for the magic-finger MILP (`scipy.optimize.milp`), and U4Opt v3 (flux presets).
 
