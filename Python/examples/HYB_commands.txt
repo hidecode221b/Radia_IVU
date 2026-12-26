@@ -1,0 +1,67 @@
+# radia-id-template: command set for a HYBRID planar undulator (RADIA_HybTemplate_mpi4py.py)
+# Template: period 20 mm, 49 periods (about 1.0 m), pole W46 x H23 x L3 mm (CoFe), magnet W56 x H31 mm, Br 1.24 T.
+# Run from the repository root. One command per line; <...> = value to fill in. Lines starting with # are comments.
+# Device parameters that differ from the template go into every --set list (e.g. per=<period> poleThick=<pole thickness>
+# poleWidth=<w> poleHeight=<h> magWidth=<w> magHeight=<h> magBr=<Br>); list them all with:  python RADIA_HybTemplate_mpi4py.py -h
+# Shell note: quote arguments that contain braces, e.g. --out 'HybT_{N}_C'.
+
+# ---- Step 0: memory and time (serial probe, one gap); repeat for the full length before the long runs
+python tools/RADIA_MeasureRun_a.py --log HybT_meter.csv -- python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <operating gap> --no-dyn --no-traj --no-plot --no-display --out HybT_9_probe
+python tools/RADIA_MeasureRun_a.py --log HybT_meter.csv -- python RADIA_HybTemplate_mpi4py.py --nper 49 --gaps <operating gap> --no-dyn --no-traj --no-plot --no-display --out HybT_49_probe
+# processes per run: n <= (usable memory) / (peak memory of the probe) and n <= number of gaps
+
+# ---- Step 1b: end termination (main arrays), optimized at the operating gap on a short model
+python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <operating gap> --term-opt ref --term-gap <operating gap> --no-dyn --no-traj --no-plot --no-display --out HybT_S1_term
+# -> termP1, termM1, termDz in the log ("End termination: ..."); every later run gives
+#    --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz>
+
+# ---- Step 2: runs A-D on the main arrays
+# A. gap scan, full length
+mpiexec -n <n> python RADIA_HybTemplate_mpi4py.py --nper 49 --gaps <gmin> 6 7 8 9 10 12 14 16 18 20 25 30 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --no-dyn --no-traj --no-plot --no-display --out HybT_49_A
+# B. trajectory at the minimum, operating and one larger gap
+mpiexec -n <n> python RADIA_HybTemplate_mpi4py.py --nper 49 --gaps <gmin> <gop> 8 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --no-dyn --no-int --no-mp --no-plot --no-display --out HybT_49_B
+# C. dynamic integrals, force and kick maps on 21 and 15 periods, scaled to 49 (kick maps: x = +-50 mm in 1 mm steps, y = +-0.4 g)
+mpiexec -n 3 python RADIA_HybTemplate_mpi4py.py --nper 21 --gaps <gmin> <gop> 8 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --force --kick --kick-range 100 0 --kick-np 101 21 --no-traj --no-plot --no-display --out HybT_21_C
+mpiexec -n 3 python RADIA_HybTemplate_mpi4py.py --nper 15 --gaps <gmin> <gop> 8 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --force --no-traj --no-plot --no-display --out HybT_15_C
+python tools/RADIA_ScaleLength_b.py --in HybT_21_C:21 HybT_15_C:15 --nper 49 --out HybT_49_C
+# C-fine (optional): kick maps with the fine pole mesh (12 cells across the pole), 15 periods, 0.5 mm x step, scaled proportionally
+mpiexec -n 3 python RADIA_HybTemplate_mpi4py.py --nper 15 --gaps <gmin> <gop> 8 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> npx=12 --par gaps --kick --kick-range 100 0 --kick-np 201 21 --no-traj --no-plot --no-display --out HybT_15_CF
+python tools/RADIA_ScaleLength_b.py --in HybT_15_CF:15 --nper 49 --out HybT_49_CF
+# D. field quality with the fine pole mesh, cross-sections and 3D map (9 periods)
+mpiexec -n 2 python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gmin> <gop> --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> npx=12 --par gaps --no-dyn --no-traj --xsec --xsec-step 0.29 --field3d --f3d-gaps <gmin> <gop> --field-backend auto --no-plot --no-display --out HybT_9_D
+
+# ---- Kick maps for elegant (smoothing period = poleWidth / (2 npx): 46/12 = 3.8333 mm with npx 6, 46/24 = 1.9167 mm with npx 12)
+python tools/RADIA_KickMap2Elegant_c.py --in HybT_49_C --name HYBT --periods 49 --gaps <gmin> <gop> 8 --smooth-period 3.8333 --label "<straight; device>" --outdir kickmaps
+python tools/RADIA_KickMap2Elegant_c.py --in HybT_49_CF --name HYBT --periods 49 --gaps <gmin> <gop> 8 --smooth-period 1.9167 --label "<straight; device> (npx 12)" --outdir kickmaps_npx12
+
+# ---- Good-field region over the gap range (from run A)
+python tools/RADIA_GFRGap_a.py --dev HybT_49:<length m> --energy <E GeV> --out HybT_GFR_vs_gap
+
+# ======== WITH FORCE COMPENSATION (arrays beside the main arrays) ========
+# Type: --comp-type ppm (Halbach rows, compM magnets per period; default) or --comp-type hybrid (iron poles + magnets).
+# Parameters (--set): compBr, compPer (0 = main period), compM, compGapOfs (compensation gap = main gap + compGapOfs),
+# compWidth, compHeight, compXClear, compLength, compEnd (ppm: 1 = balanced end blocks), compPoleFrac/HFrac/WFrac (hybrid).
+# Repelling compensation builds explicit upper jaws: about 4x memory; use 9-period models for E/E0 and the taper.
+
+# ---- Step 1a: compensation design, full-length compensation-only model, main force from 9 periods, over the whole gap range
+python RADIA_HybTemplate_mpi4py.py --nper 49 --gaps <gop> --comp-opt force --comp-opt-only --comp-type <ppm|hybrid> --set compM=<M> compBr=<Br> --comp-opt-gaps <gmin> 6 7 8 10 12 16 20 30 --comp-vars compGapOfs compHeight compWidth compPer --comp-maxeval 100 --comp-opt-nper 9 --no-dyn --no-traj --no-plot --no-display --out HybT_S1_comp
+# -> HybT_S1_comp_compopt.csv: forces per gap and the comp* values; fix a mechanical limit by leaving that variable out of
+#    --comp-vars and giving it in --set (e.g. compGapOfs=<offset limit>)
+
+# ---- Step 2 E / E0: effect of the compensation on the beam and on the force (9 periods, exact model)
+mpiexec -n <n> python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gmin> <gop> 8 12 20 30 --term on --comp on --comp-type <ppm|hybrid> --set termP1=<termP1> termM1=<termM1> termDz=<termDz> compM=<M> compBr=<Br> compGapOfs=<ofs> compHeight=<h> compWidth=<w> compPer=<per> --par gaps --no-dyn --no-traj --no-plot --no-display --out HybT_9_E
+mpiexec -n <n> python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gmin> <gop> 8 12 20 30 --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --force --no-dyn --no-traj --no-plot --no-display --out HybT_9_E0
+
+# ---- Step 3: magic fingers, steering correctors, feed-forward (optional module, correction/)
+python correction/RADIA_IDCorrection_b.py --static HybT_49_A --kick HybT_49_C --opt-gap <gop> --dev-length <length mm> --energy <E GeV> --outdir MF_SC/HybT
+# compensated device: add the offset of the compensation (runs E - E0)
+python correction/RADIA_IDCorrection_b.py --static HybT_49_A --kick HybT_49_C --offset-ref HybT_9_E --offset-base HybT_9_E0 --opt-gap <gop> --dev-length <length mm> --energy <E GeV> --outdir MF_SC/HybT
+
+# ---- Step 4: gap taper (total change <dG> mm from entrance to exit); TC with, T0 without compensation, TN compensation not tapered
+mpiexec -n 2 python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gop> 8 --taper <dG> --term on --comp on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> compM=<M> compBr=<Br> compGapOfs=<ofs> compHeight=<h> compWidth=<w> compPer=<per> --par gaps --no-dyn --no-traj --no-plot --no-display --out HybT_9_TC
+mpiexec -n 2 python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gop> 8 --taper <dG> --term on --set termP1=<termP1> termM1=<termM1> termDz=<termDz> --par gaps --force --no-dyn --no-traj --no-plot --no-display --out HybT_9_T0
+mpiexec -n 2 python RADIA_HybTemplate_mpi4py.py --nper 9 --gaps <gop> 8 --taper <dG> --term on --comp on --comp-taper none --set termP1=<termP1> termM1=<termM1> termDz=<termDz> compM=<M> compBr=<Br> compGapOfs=<ofs> compHeight=<h> compWidth=<w> compPer=<per> --par gaps --no-dyn --no-traj --no-plot --no-display --out HybT_9_TN
+
+# ---- Flux and presets (optional, U4Opt v3)
+python flux/RADIA_U4OptPresets_b.py --u4opt <U4Opt>/Python --ring <ring preset> --dev HYBT:HybT_49_A:20:49:<gmin>:<gop> --outdir U4Opt_presets
+python tools/RADIA_TaperSpectrum_a.py --kgap U4Opt_presets/HYBT_K_vs_gap.csv --period 20 --nper 49 --gap <gop> --tapers 0 0.05 0.1 0.2 0.4 --harm 1 3 5 7 --betax <beta_x> --betay <beta_y> --out HYBT_taper

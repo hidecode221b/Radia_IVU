@@ -1,0 +1,53 @@
+# radia-id-template: command set for a PURE PERMANENT MAGNET (Halbach) planar undulator (RADIA_PPMTemplate_mpi4py.py)
+# Template: period 20 mm, M = 4 magnets per period (--M), 49 periods (about 1.0 m), blocks W40 x H15 mm, Br 1.24 T.
+# Run from the repository root. One command per line; <...> = value to fill in. Lines starting with # are comments.
+# --M <M> selects the magnets per period (2: vertical magnets only; 4: Halbach; 6, 8: finer rotation); give it in every run
+# of one device, and use it in the output names (PPMT_M<M>_...). Other device parameters go into --set (per=<period>
+# magWidth=<w> magHeight=<h> magBr=<Br> ...); list them all with:  python RADIA_PPMTemplate_mpi4py.py -h
+# Shell note: quote arguments that contain braces, e.g. --out 'PPMT_{N}_C'.
+
+# ---- Step 0: memory and time (serial probe, one gap)
+python tools/RADIA_MeasureRun_a.py --log PPMT_meter.csv -- python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 49 --gaps <gop> --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_49_probe
+
+# ---- Step 1b: end termination (shortened end magnets), optimized at the operating gap
+python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gop> --term-opt ref --term-gap <gop> --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_S1_term
+# -> termL1, termL2 (relative lengths of the outermost and the next magnet) in the log; every later run gives
+#    --term on --set termL1=<termL1> termL2=<termL2>
+
+# ---- Step 2: runs A-C (a PPM model is small: the full length usually fits, and runs C can use the full length directly)
+# A. gap scan
+mpiexec -n <n> python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 49 --gaps <gmin> 6 7 8 9 10 12 14 16 18 20 25 30 --term on --set termL1=<termL1> termL2=<termL2> --par gaps --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_49_A
+# B. trajectory
+mpiexec -n <n> python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 49 --gaps <gmin> <gop> 8 --term on --set termL1=<termL1> termL2=<termL2> --par gaps --no-dyn --no-int --no-mp --no-plot --no-display --out PPMT_M<M>_49_B
+# C. dynamic integrals, force and kick maps, full length (or 21 + 15 periods and tools/RADIA_ScaleLength_b.py as for the hybrid)
+mpiexec -n 3 python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 49 --gaps <gmin> <gop> 8 --term on --set termL1=<termL1> termL2=<termL2> --par gaps --force --kick --kick-range 100 0 --kick-np 101 21 --no-traj --no-plot --no-display --out PPMT_M<M>_49_C
+# D. cross-sections and 3D map
+mpiexec -n 2 python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gmin> <gop> --term on --set termL1=<termL1> termL2=<termL2> --par gaps --no-dyn --no-traj --xsec --xsec-step 0.29 --field3d --f3d-gaps <gmin> <gop> --field-backend auto --no-plot --no-display --out PPMT_M<M>_9_D
+
+# ---- Kick maps for elegant (a PPM model has no poles and no mesh ripple: no smoothing)
+python tools/RADIA_KickMap2Elegant_c.py --in PPMT_M<M>_49_C --name PPMT --periods 49 --gaps <gmin> <gop> 8 --label "<straight; device>" --outdir kickmaps
+
+# ---- Good-field region over the gap range
+python tools/RADIA_GFRGap_a.py --dev PPMT_M<M>_49:<length m> --energy <E GeV> --out PPMT_GFR_vs_gap
+
+# ======== WITH FORCE COMPENSATION ========
+# Compensation arrays: --comp-type ppm (compM magnets per period, independent of the main --M) or --comp-type hybrid.
+# Repelling compensation builds explicit upper jaws (main and compensation arrays): about 4x memory; use 9-period models.
+
+# ---- Step 1a: compensation design over the gap range
+python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 49 --gaps <gop> --comp-opt force --comp-opt-only --comp-type <ppm|hybrid> --set compM=<compM> compBr=<Br> --comp-opt-gaps <gmin> 6 7 8 10 12 16 20 30 --comp-vars compGapOfs compHeight compWidth compPer --comp-maxeval 100 --comp-opt-nper 9 --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_S1_comp
+
+# ---- Step 2 E / E0
+mpiexec -n <n> python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gmin> <gop> 8 12 20 30 --term on --comp on --comp-type <ppm|hybrid> --set termL1=<termL1> termL2=<termL2> compM=<compM> compBr=<Br> compGapOfs=<ofs> compHeight=<h> compWidth=<w> compPer=<per> --par gaps --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_9_E
+mpiexec -n <n> python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gmin> <gop> 8 12 20 30 --term on --set termL1=<termL1> termL2=<termL2> --par gaps --force --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_9_E0
+
+# ---- Step 3: magic fingers and correctors (optional module)
+python correction/RADIA_IDCorrection_b.py --static PPMT_M<M>_49_A --kick PPMT_M<M>_49_C --opt-gap <gop> --dev-length <length mm> --energy <E GeV> --outdir MF_SC/PPMT
+python correction/RADIA_IDCorrection_b.py --static PPMT_M<M>_49_A --kick PPMT_M<M>_49_C --offset-ref PPMT_M<M>_9_E --offset-base PPMT_M<M>_9_E0 --opt-gap <gop> --dev-length <length mm> --energy <E GeV> --outdir MF_SC/PPMT
+
+# ---- Step 4: gap taper
+mpiexec -n 2 python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gop> 8 --taper <dG> --term on --comp on --set termL1=<termL1> termL2=<termL2> compM=<compM> compBr=<Br> compGapOfs=<ofs> compHeight=<h> compWidth=<w> compPer=<per> --par gaps --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_9_TC
+mpiexec -n 2 python RADIA_PPMTemplate_mpi4py.py --M <M> --nper 9 --gaps <gop> 8 --taper <dG> --term on --set termL1=<termL1> termL2=<termL2> --par gaps --force --no-dyn --no-traj --no-plot --no-display --out PPMT_M<M>_9_T0
+
+# ---- Flux and presets (optional, U4Opt v3)
+python flux/RADIA_U4OptPresets_b.py --u4opt <U4Opt>/Python --ring <ring preset> --dev PPMT:PPMT_M<M>_49_A:20:49:<gmin>:<gop> --outdir U4Opt_presets
